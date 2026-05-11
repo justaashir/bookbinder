@@ -176,7 +176,7 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 
 	useEffect(() => {
 		if (expanded) loadDetail();
-	}, [expanded, loadDetail]);
+	}, [expanded, loadDetail, book.status, book.pagesReady]);
 
 	usePolling(loadDetail, expanded && active);
 
