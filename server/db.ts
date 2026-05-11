@@ -39,22 +39,28 @@ db.exec(`
 	CREATE INDEX IF NOT EXISTS page_book_idx ON page(book_id, page_number);
 `);
 
-export { db };
+db.exec(`
+	CREATE TABLE IF NOT EXISTS prompt_template (
+		key TEXT PRIMARY KEY,
+		content TEXT NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+`);
 
-export type BookRow = {
-	id: string;
-	title: string;
-	subtitle: string | null;
-	story_text: string;
-	page_count: number;
-	image_model: string;
-	style_guide: string | null;
-	protagonist: string | null;
-	status: string;
-	error_message: string | null;
-	anchor_path: string | null;
-	created_at: number;
-};
+// One-time migration: image_path / anchor_path used to be stored absolute.
+// Rewrite anything still under ASSETS_DIR to a relative path so the data
+// folder remains portable. Idempotent — relative rows are untouched.
+const assetsPrefix = ASSETS_DIR.endsWith("/") ? ASSETS_DIR : `${ASSETS_DIR}/`;
+db.run("UPDATE page SET image_path = substr(image_path, ?) WHERE image_path LIKE ?", [
+	assetsPrefix.length + 1,
+	`${assetsPrefix}%`,
+]);
+db.run("UPDATE book SET anchor_path = substr(anchor_path, ?) WHERE anchor_path LIKE ?", [
+	assetsPrefix.length + 1,
+	`${assetsPrefix}%`,
+]);
+
+export { db };
 
 export type PageRow = {
 	id: string;

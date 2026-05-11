@@ -1,10 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 type PromptRow = { key: string; content: string; updated_at: number };
-type Meta = Record<
-	string,
-	{ label: string; placeholders: string[]; description: string }
->;
+type Meta = Record<string, { label: string; placeholders: string[]; description: string }>;
 type PromptsResponse = {
 	prompts: PromptRow[];
 	meta: Meta;
@@ -15,16 +12,14 @@ export function Settings() {
 	const [data, setData] = useState<PromptsResponse | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
-	async function load() {
+	const load = useCallback(async () => {
 		const res = await fetch("/api/settings/prompts");
 		setData(await res.json());
-	}
+	}, []);
 
 	useEffect(() => {
-		load().catch((e) =>
-			setError(e instanceof Error ? e.message : "Failed to load prompts"),
-		);
-	}, []);
+		load().catch((e) => setError(e instanceof Error ? e.message : "Failed to load prompts"));
+	}, [load]);
 
 	if (error) return <p className="error">{error}</p>;
 	if (!data) return <p>Loading…</p>;
@@ -35,9 +30,8 @@ export function Settings() {
 		<>
 			<h2>Prompts</h2>
 			<p className="hint" style={{ marginBottom: 16 }}>
-				Edit the prompts sent to the story analyzer and the anchor image model.
-				Placeholders like <code>{"{{title}}"}</code> are substituted at request
-				time. Changes apply to new books only.
+				Edit the prompts sent to the story analyzer and the anchor image model. Placeholders like{" "}
+				<code>{"{{title}}"}</code> are substituted at request time. Changes apply to new books only.
 			</p>
 			{data.keys.map((key) => (
 				<PromptCard
@@ -102,12 +96,7 @@ function PromptCard(props: {
 			<header>
 				<h3>{props.meta.label}</h3>
 				<div>
-					<button
-						className="ghost"
-						type="button"
-						onClick={reset}
-						disabled={busy}
-					>
+					<button className="ghost" type="button" onClick={reset} disabled={busy}>
 						Reset
 					</button>
 					<button
@@ -125,8 +114,7 @@ function PromptCard(props: {
 			<p className="hint">{props.meta.description}</p>
 			{props.meta.placeholders.length > 0 ? (
 				<p className="placeholders">
-					Placeholders:{" "}
-					{props.meta.placeholders.map((p) => `{{${p}}}`).join("  ")}
+					Placeholders: {props.meta.placeholders.map((p) => `{{${p}}}`).join("  ")}
 				</p>
 			) : null}
 			<textarea

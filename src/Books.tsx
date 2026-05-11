@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-	DEFAULT_IMAGE_MODEL_ID,
-	findImageModel,
-	IMAGE_MODELS,
-} from "../shared/image-models";
+import { DEFAULT_IMAGE_MODEL_ID, findImageModel, IMAGE_MODELS } from "../shared/image-models";
 import type { BookDetail, BookRecord, PageRecord } from "../shared/types";
 
 const ACTIVE: BookRecord["status"][] = ["analyzing", "illustrating"];
+const POLL_MS = 2500;
+
+function usePolling(fn: () => void, active: boolean) {
+	useEffect(() => {
+		if (!active) return;
+		const id = setInterval(fn, POLL_MS);
+		return () => clearInterval(id);
+	}, [fn, active]);
+}
 
 export function Books() {
 	const [books, setBooks] = useState<BookRecord[] | null>(null);
@@ -26,11 +31,7 @@ export function Books() {
 		refresh();
 	}, [refresh]);
 
-	useEffect(() => {
-		if (!books?.some((b) => ACTIVE.includes(b.status))) return;
-		const id = setInterval(refresh, 2500);
-		return () => clearInterval(id);
-	}, [books, refresh]);
+	usePolling(refresh, !!books?.some((b) => ACTIVE.includes(b.status)));
 
 	return (
 		<>
@@ -50,10 +51,7 @@ export function Books() {
 	);
 }
 
-function NewBookForm(props: {
-	onCreated: () => void;
-	onError: (msg: string | null) => void;
-}) {
+function NewBookForm(props: { onCreated: () => void; onError: (msg: string | null) => void }) {
 	const [title, setTitle] = useState("");
 	const [storyText, setStoryText] = useState("");
 	const [pageCount, setPageCount] = useState(10);
@@ -61,9 +59,7 @@ function NewBookForm(props: {
 	const [submitting, setSubmitting] = useState(false);
 
 	const model = findImageModel(imageModel);
-	const estCostUsd = model
-		? ((pageCount + 1) * model.costMicroUsdPerImage) / 1_000_000
-		: 0;
+	const estCostUsd = model ? ((pageCount + 1) * model.costMicroUsdPerImage) / 1_000_000 : 0;
 
 	return (
 		<form
@@ -117,8 +113,8 @@ function NewBookForm(props: {
 					}
 				/>
 				<p className="hint">
-					Leave blank and we'll write it from the title. Use{" "}
-					<code>## Page 1</code> headings to control splits.
+					Leave blank and we'll write it from the title. Use <code>## Page 1</code> headings to
+					control splits.
 				</p>
 			</div>
 
@@ -136,15 +132,10 @@ function NewBookForm(props: {
 				</div>
 				<div style={{ flex: 2 }}>
 					<label htmlFor="model">Illustration model</label>
-					<select
-						id="model"
-						value={imageModel}
-						onChange={(e) => setImageModel(e.target.value)}
-					>
+					<select id="model" value={imageModel} onChange={(e) => setImageModel(e.target.value)}>
 						{IMAGE_MODELS.map((m) => (
 							<option key={m.id} value={m.id}>
-								{m.label} (${(m.costMicroUsdPerImage / 1_000_000).toFixed(2)}
-								/img)
+								{m.label} (${(m.costMicroUsdPerImage / 1_000_000).toFixed(2)}/img)
 							</option>
 						))}
 					</select>
@@ -153,8 +144,7 @@ function NewBookForm(props: {
 
 			{model ? (
 				<p className="hint" style={{ marginTop: 8 }}>
-					{model.description} · ~${estCostUsd.toFixed(2)} for {pageCount} pages
-					+ 1 anchor
+					{model.description} · ~${estCostUsd.toFixed(2)} for {pageCount} pages + 1 anchor
 				</p>
 			) : null}
 
@@ -164,11 +154,7 @@ function NewBookForm(props: {
 				disabled={submitting || title.trim().length < 1}
 				style={{ marginTop: 16 }}
 			>
-				{submitting
-					? "Starting…"
-					: storyText.trim().length === 0
-						? "Write & bind it"
-						: "Bind it"}
+				{submitting ? "Starting…" : storyText.trim().length === 0 ? "Write & bind it" : "Bind it"}
 			</button>
 		</form>
 	);
@@ -189,17 +175,10 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 	}, [book.id]);
 
 	useEffect(() => {
-		if (!expanded) return;
-		loadDetail();
+		if (expanded) loadDetail();
 	}, [expanded, loadDetail]);
 
-	// While the book is actively generating and panel is open, keep refreshing
-	// pages so users see progress on the redo they just triggered.
-	useEffect(() => {
-		if (!expanded || !active) return;
-		const id = setInterval(loadDetail, 2500);
-		return () => clearInterval(id);
-	}, [expanded, active, loadDetail]);
+	usePolling(loadDetail, expanded && active);
 
 	async function handleDownload() {
 		setDlError(null);
@@ -264,7 +243,11 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 					<p className="meta">
 						{book.pageCount} pages · {statusLine(book)}
 					</p>
-					{dlError ? <p className="meta" style={{ color: "var(--danger)" }}>{dlError}</p> : null}
+					{dlError ? (
+						<p className="meta" style={{ color: "var(--danger)" }}>
+							{dlError}
+						</p>
+					) : null}
 				</div>
 				<div style={{ display: "flex", gap: 8 }}>
 					{book.status === "ready" ? (
@@ -277,12 +260,7 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 							{downloading ? "Building PDF…" : "Download PDF"}
 						</button>
 					) : book.status === "failed" ? (
-						<button
-							className="ghost"
-							type="button"
-							onClick={handleRetry}
-							disabled={retrying}
-						>
+						<button className="ghost" type="button" onClick={handleRetry} disabled={retrying}>
 							{retrying ? "Retrying…" : "Retry"}
 						</button>
 					) : null}
@@ -344,13 +322,7 @@ function PageGrid({
 	return (
 		<div className="page-grid">
 			{pages.map((p) => (
-				<PageThumb
-					key={p.id}
-					bookId={bookId}
-					page={p}
-					canRedo={canRedo}
-					onRefresh={onRefresh}
-				/>
+				<PageThumb key={p.id} bookId={bookId} page={p} canRedo={canRedo} onRefresh={onRefresh} />
 			))}
 		</div>
 	);
@@ -369,23 +341,21 @@ function PageThumb({
 }) {
 	const [redoing, setRedoing] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// Bump on every refresh so the <img> reloads after regeneration.
-	const [bump, setBump] = useState(0);
+	// Redo is only meaningful once a page has been generated at least once.
+	const showRedo = canRedo && page.hasImage;
 
 	async function handleRedo() {
 		setError(null);
 		setRedoing(true);
 		try {
-			const res = await fetch(
-				`/api/books/${bookId}/pages/${page.pageNumber}/regenerate`,
-				{ method: "POST" },
-			);
+			const res = await fetch(`/api/books/${bookId}/pages/${page.pageNumber}/regenerate`, {
+				method: "POST",
+			});
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as { error?: string };
 				setError(body.error ?? `failed (${res.status})`);
 				return;
 			}
-			setBump((n) => n + 1);
 			onRefresh();
 		} finally {
 			setRedoing(false);
@@ -397,28 +367,32 @@ function PageThumb({
 			<div className="thumb-img">
 				{page.hasImage ? (
 					<img
-						src={`/api/books/${bookId}/pages/${page.pageNumber}/image?v=${bump}`}
+						src={`/api/books/${bookId}/pages/${page.pageNumber}/image`}
 						alt={`Page ${page.pageNumber}`}
 					/>
 				) : (
-					<div className="thumb-empty">
-						{page.status === "failed" ? "failed" : "pending"}
-					</div>
+					<div className="thumb-empty">{page.status === "failed" ? "failed" : "pending"}</div>
 				)}
 			</div>
 			<div className="thumb-meta">
 				<span className="num">#{page.pageNumber}</span>
-				<button
-					className="ghost"
-					type="button"
-					onClick={handleRedo}
-					disabled={!canRedo || redoing}
-					title="Regenerate this page"
-				>
-					{redoing ? "Redoing…" : "Redo"}
-				</button>
+				{showRedo ? (
+					<button
+						className="ghost"
+						type="button"
+						onClick={handleRedo}
+						disabled={redoing}
+						title="Regenerate this page"
+					>
+						{redoing ? "Redoing…" : "Redo"}
+					</button>
+				) : null}
 			</div>
-			{error ? <p className="meta" style={{ color: "var(--danger)" }}>{error}</p> : null}
+			{error ? (
+				<p className="meta" style={{ color: "var(--danger)" }}>
+					{error}
+				</p>
+			) : null}
 		</div>
 	);
 }

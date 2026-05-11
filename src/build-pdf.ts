@@ -1,17 +1,18 @@
 // Client-side PDF rendering. pdf-lib + fonts (~500 KB gzipped) is dynamically
 // imported from the Download button so it only loads when needed.
 
-import garamondItalicUrl from "@fontsource/eb-garamond/files/eb-garamond-latin-400-italic.woff" with { type: "file" };
-import garamondRegularUrl from "@fontsource/eb-garamond/files/eb-garamond-latin-400-normal.woff" with { type: "file" };
-import garamondSemiBoldUrl from "@fontsource/eb-garamond/files/eb-garamond-latin-600-normal.woff" with { type: "file" };
+import garamondItalicUrl from "@fontsource/eb-garamond/files/eb-garamond-latin-400-italic.woff" with {
+	type: "file",
+};
+import garamondRegularUrl from "@fontsource/eb-garamond/files/eb-garamond-latin-400-normal.woff" with {
+	type: "file",
+};
+import garamondSemiBoldUrl from "@fontsource/eb-garamond/files/eb-garamond-latin-600-normal.woff" with {
+	type: "file",
+};
 import fontkit from "@pdf-lib/fontkit";
-import {
-	PDFDocument as PDFDoc,
-	type PDFDocument,
-	type PDFFont,
-	rgb,
-} from "pdf-lib";
-import type { BookDetail, PageRecord, BookRecord } from "../shared/types";
+import { PDFDocument as PDFDoc, type PDFDocument, type PDFFont, rgb } from "pdf-lib";
+import type { BookDetail, BookRecord, PageRecord } from "../shared/types";
 
 const PAGE_SIZE = 612;
 const MARGIN_X = 96;
@@ -21,6 +22,7 @@ const TEXT_WIDTH = PAGE_SIZE - MARGIN_X * 2;
 const BODY_SIZE = 18;
 const BODY_LINE_HEIGHT = 30;
 const PARAGRAPH_GAP = 14;
+// Tiny overscan so full-bleed art covers the page without a subpixel seam.
 const IMAGE_BLEED = 1.04;
 
 const TEXT_COLOR = rgb(0.16, 0.14, 0.12);
@@ -53,9 +55,7 @@ export async function buildBookPdf(input: BookDetail): Promise<Uint8Array> {
 		const img = await fetchPageImage(input.project.id, page);
 		if (img) {
 			const embedded =
-				img.kind === "jpeg"
-					? await pdf.embedJpg(img.bytes)
-					: await pdf.embedPng(img.bytes);
+				img.kind === "jpeg" ? await pdf.embedJpg(img.bytes) : await pdf.embedPng(img.bytes);
 			drawImagePage(pdf, embedded);
 		} else {
 			drawPlaceholderImagePage(pdf, page.pageNumber, fonts);
@@ -95,12 +95,7 @@ function drawCover(pdf: PDFDocument, project: BookRecord, fonts: Fonts) {
 	});
 	const titleSize = 32;
 	const titleLineH = 40;
-	const wrapped = wrapText(
-		project.title,
-		fonts.semibold,
-		titleSize,
-		TEXT_WIDTH,
-	);
+	const wrapped = wrapText(project.title, fonts.semibold, titleSize, TEXT_WIDTH);
 	const totalH = wrapped.length * titleLineH;
 	let y = PAGE_SIZE / 2 + totalH / 2;
 	for (const line of wrapped) {
@@ -132,12 +127,7 @@ function drawCover(pdf: PDFDocument, project: BookRecord, fonts: Fonts) {
 	}
 }
 
-function drawTextPage(
-	pdf: PDFDocument,
-	body: string,
-	fonts: Fonts,
-	pageNumber: number,
-) {
+function drawTextPage(pdf: PDFDocument, body: string, fonts: Fonts, pageNumber: number) {
 	const page = pdf.addPage([PAGE_SIZE, PAGE_SIZE]);
 	const paragraphs = body.split(/\n\n+/);
 	const lines: { text: string; gap: number }[] = [];
@@ -152,9 +142,7 @@ function drawTextPage(
 		}
 	}
 	const blockH =
-		lines.length * BODY_LINE_HEIGHT +
-		lines.reduce((acc, l) => acc + l.gap, 0) -
-		PARAGRAPH_GAP;
+		lines.length * BODY_LINE_HEIGHT + lines.reduce((acc, l) => acc + l.gap, 0) - PARAGRAPH_GAP;
 	let y = (PAGE_SIZE + blockH) / 2;
 	for (const line of lines) {
 		page.drawText(line.text, {
@@ -169,10 +157,7 @@ function drawTextPage(
 	drawPageNumber(page, pageNumber, fonts);
 }
 
-function drawImagePage(
-	pdf: PDFDocument,
-	image: Awaited<ReturnType<PDFDocument["embedPng"]>>,
-) {
+function drawImagePage(pdf: PDFDocument, image: Awaited<ReturnType<PDFDocument["embedPng"]>>) {
 	const page = pdf.addPage([PAGE_SIZE, PAGE_SIZE]);
 	const { width, height } = image;
 	const ratio = Math.max(PAGE_SIZE / width, PAGE_SIZE / height) * IMAGE_BLEED;
@@ -186,11 +171,7 @@ function drawImagePage(
 	});
 }
 
-function drawPlaceholderImagePage(
-	pdf: PDFDocument,
-	originalPageNumber: number,
-	fonts: Fonts,
-) {
+function drawPlaceholderImagePage(pdf: PDFDocument, originalPageNumber: number, fonts: Fonts) {
 	const page = pdf.addPage([PAGE_SIZE, PAGE_SIZE]);
 	page.drawRectangle({
 		x: 0,
@@ -210,11 +191,7 @@ function drawPlaceholderImagePage(
 	});
 }
 
-function drawPageNumber(
-	page: ReturnType<PDFDocument["addPage"]>,
-	n: number,
-	fonts: Fonts,
-) {
+function drawPageNumber(page: ReturnType<PDFDocument["addPage"]>, n: number, fonts: Fonts) {
 	const label = String(n);
 	const size = 11;
 	const w = fonts.regular.widthOfTextAtSize(label, size);
@@ -227,12 +204,7 @@ function drawPageNumber(
 	});
 }
 
-function wrapText(
-	text: string,
-	font: PDFFont,
-	size: number,
-	maxWidth: number,
-): string[] {
+function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
 	const out: string[] = [];
 	for (const rawLine of text.split(/\n/)) {
 		const words = rawLine.split(/\s+/).filter(Boolean);
@@ -252,6 +224,8 @@ function wrapText(
 	return out;
 }
 
+export { slugify } from "../shared/slug";
+
 export function downloadBlob(bytes: Uint8Array, filename: string) {
 	const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
 	const url = URL.createObjectURL(blob);
@@ -262,13 +236,4 @@ export function downloadBlob(bytes: Uint8Array, filename: string) {
 	a.click();
 	a.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-export function slugify(title: string): string {
-	return (
-		title
-			.replace(/[^a-z0-9]+/gi, "-")
-			.replace(/^-|-$/g, "")
-			.toLowerCase() || "book"
-	);
 }

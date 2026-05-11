@@ -1,24 +1,36 @@
 {
-  "name": "bookbinder",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "bun --hot server/index.ts",
-    "start": "NODE_ENV=production bun run server/index.ts"
-  },
-  "dependencies": {
-    "@fal-ai/client": "^1.10.1",
-    "@fontsource/eb-garamond": "^5.2.7",
-    "@openrouter/sdk": "^0.12.35",
-    "@pdf-lib/fontkit": "^1.1.1",
-    "pdf-lib": "^1.17.1",
-    "react": "^19.2.6",
-    "react-dom": "^19.2.6"
-  },
-  "devDependencies": {
-    "@types/bun": "^1.3.13",
-    "@types/react": "^19.2.14",
-    "@types/react-dom": "^19.2.3",
-    "typescript": "^6.0.3"
-  }
+	"name": "bookbinder",
+	"version": "0.1.0",
+	"description": "Children's picture-book generator. Title in, illustrated PDF out.",
+	"license": "MIT",
+	"repository": "github:justaashir/bookbinder",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"bun": ">=1.2.18"
+	},
+	"scripts": {
+		"dev": "bun --hot server/index.ts",
+		"start": "NODE_ENV=production bun run server/index.ts",
+		"test": "bun test",
+		"typecheck": "tsc --noEmit",
+		"check": "biome check .",
+		"format": "biome format --write ."
+	},
+	"dependencies": {
+		"@fal-ai/client": "^1.10.1",
+		"@fontsource/eb-garamond": "^5.2.7",
+		"@openrouter/sdk": "^0.12.35",
+		"@pdf-lib/fontkit": "^1.1.1",
+		"pdf-lib": "^1.17.1",
+		"react": "^19.2.6",
+		"react-dom": "^19.2.6"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.4.15",
+		"@types/bun": "^1.3.13",
+		"@types/react": "^19.2.14",
+		"@types/react-dom": "^19.2.3",
+		"typescript": "^6.0.3"
+	}
 }

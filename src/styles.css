@@ -7,13 +7,7 @@
 	--danger: #b91c1c;
 	--bar: #1d4ed8;
 	font-family:
-		"EB Garamond",
-		ui-serif,
-		Georgia,
-		"Iowan Old Style",
-		"Apple Garamond",
-		"Times New Roman",
-		serif;
+		"EB Garamond", ui-serif, Georgia, "Iowan Old Style", "Apple Garamond", "Times New Roman", serif;
 }
 
 * {

@@ -3,28 +3,15 @@ import { join } from "node:path";
 import { findImageModel } from "../shared/image-models";
 import { ASSETS_DIR, db, type PageRow } from "./db";
 import { runImage } from "./fal";
-import { makeLogger, short } from "./log";
+import { type Logger, makeLogger, short } from "./log";
 import { analyzeStory } from "./openrouter";
 import { analyzeStoryMessages, anchorPrompt } from "./prompts";
+import { isPermanentError, mapPool, sleep } from "./util";
 
 const PAGE_CONCURRENCY = 4;
-const PAGE_MAX_ATTEMPTS = 4;
+// Backoff array length = MAX_ATTEMPTS - 1 (no sleep after the final attempt).
 const PAGE_RETRY_BACKOFF_MS = [1_000, 4_000, 10_000];
-
-// Errors that are clearly not retryable — no point burning attempts.
-function isPermanentError(message: string): boolean {
-	const m = message.toLowerCase();
-	return (
-		m.includes("exhausted balance") ||
-		m.includes("invalid api key") ||
-		m.includes("unauthorized") ||
-		m.includes("not found")
-	);
-}
-
-function sleep(ms: number): Promise<void> {
-	return new Promise((r) => setTimeout(r, ms));
-}
+const PAGE_MAX_ATTEMPTS = PAGE_RETRY_BACKOFF_MS.length + 1;
 
 // Per-book worker state: at most one runInner per book, but additional
 // requests (e.g. user clicks Redo on two pages) set `rerunPending` so a fresh
@@ -40,9 +27,7 @@ export function isRunning(bookId: string): boolean {
 export async function runBookGeneration(bookId: string): Promise<void> {
 	if (running.has(bookId)) {
 		rerunPending.add(bookId);
-		makeLogger(`book ${short(bookId)}`).info(
-			"already running — queued a follow-up pass",
-		);
+		makeLogger(`book ${short(bookId)}`).info("already running — queued a follow-up pass");
 		return;
 	}
 	running.add(bookId);
@@ -57,10 +42,10 @@ export async function runBookGeneration(bookId: string): Promise<void> {
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				logger.error("failed", { error: message, elapsedMs: Date.now() - t0 });
-				db.run(
-					"UPDATE book SET status = 'failed', error_message = ? WHERE id = ?",
-					[message, bookId],
-				);
+				db.run("UPDATE book SET status = 'failed', error_message = ? WHERE id = ?", [
+					message,
+					bookId,
+				]);
 			}
 			if (rerunPending.has(bookId)) {
 				logger.info("follow-up pass starting (queued during last run)");
@@ -77,9 +62,7 @@ export async function runBookGeneration(bookId: string): Promise<void> {
 // restart, so without this they'd stay stuck.
 export function resumeInFlight(): void {
 	const rows = db
-		.query(
-			"SELECT id, title, status FROM book WHERE status IN ('analyzing', 'illustrating')",
-		)
+		.query("SELECT id, title, status FROM book WHERE status IN ('analyzing', 'illustrating')")
 		.all() as { id: string; title: string; status: string }[];
 	if (rows.length === 0) return;
 	const logger = makeLogger("resume");
@@ -90,7 +73,7 @@ export function resumeInFlight(): void {
 	}
 }
 
-async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
+async function runInner(bookId: string, logger: Logger) {
 	const book = db
 		.query(
 			"SELECT id, title, story_text, page_count, image_model, anchor_path, style_guide, protagonist FROM book WHERE id = ?",
@@ -105,7 +88,7 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 				anchor_path: string | null;
 				style_guide: string | null;
 				protagonist: string | null;
-			}
+		  }
 		| undefined;
 	if (!book) throw new Error(`book ${bookId} not found`);
 
@@ -125,10 +108,10 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 		.query("SELECT COUNT(*) as n FROM page WHERE book_id = ?")
 		.get(bookId) as { n: number };
 
-	let styleGuide = book.style_guide;
-	let protagonist = book.protagonist;
+	let styleGuide: string;
+	let protagonist: string;
 
-	if (existingPages.n === 0 || !styleGuide || !protagonist) {
+	if (existingPages.n === 0 || !book.style_guide || !book.protagonist) {
 		db.run("UPDATE book SET status = 'analyzing' WHERE id = ?", [bookId]);
 		const wantsWriting = book.story_text.trim().length === 0;
 		logger.info(wantsWriting ? "writing story from title" : "analyzing story", {
@@ -164,51 +147,48 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 		styleGuide = analysis.styleGuide;
 		protagonist = analysis.protagonist;
 		const tx = db.transaction(() => {
-			db.run(
-				"UPDATE book SET subtitle = ?, style_guide = ?, protagonist = ? WHERE id = ?",
-				[analysis.subtitle, analysis.styleGuide, analysis.protagonist, bookId],
-			);
+			db.run("UPDATE book SET subtitle = ?, style_guide = ?, protagonist = ? WHERE id = ?", [
+				analysis.subtitle,
+				analysis.styleGuide,
+				analysis.protagonist,
+				bookId,
+			]);
 			const insertPage = db.prepare(
 				"INSERT INTO page (id, book_id, page_number, body_text, image_prompt) VALUES (?, ?, ?, ?, ?)",
 			);
 			for (const p of analysis.pages) {
-				insertPage.run(
-					crypto.randomUUID(),
-					bookId,
-					p.pageNumber,
-					p.bodyText,
-					p.imagePrompt,
-				);
+				insertPage.run(crypto.randomUUID(), bookId, p.pageNumber, p.bodyText, p.imagePrompt);
 			}
 		});
 		tx();
 	} else {
+		styleGuide = book.style_guide;
+		protagonist = book.protagonist;
 		logger.info("analysis already done, skipping", { pages: existingPages.n });
 	}
 
 	db.run("UPDATE book SET status = 'illustrating' WHERE id = ?", [bookId]);
 
 	// 2. Anchor image — generate if missing or file on disk vanished.
-	let anchorPath = book.anchor_path;
-	if (!anchorPath || !existsSync(anchorPath)) {
-		if (anchorPath && !existsSync(anchorPath)) {
-			logger.warn("anchor file missing on disk, regenerating", { path: anchorPath });
-		}
+	let anchorRel = book.anchor_path;
+	const anchorAbs = (rel: string) => join(ASSETS_DIR, rel);
+	if (!anchorRel || !existsSync(anchorAbs(anchorRel))) {
+		if (anchorRel) logger.warn("anchor file missing on disk, regenerating", { path: anchorRel });
 		const tStart = Date.now();
 		logger.info("generating anchor image", { model: modelDef.anchorModel });
 		const anchorRes = await runImage(modelDef.anchorModel, {
 			prompt: anchorPrompt(styleGuide, protagonist),
 			...modelDef.anchorParams,
 		});
-		anchorPath = join(bookDir, "anchor.png");
-		await downloadTo(anchorRes.url, anchorPath);
-		db.run("UPDATE book SET anchor_path = ? WHERE id = ?", [anchorPath, bookId]);
+		anchorRel = join(bookId, "anchor.png");
+		await downloadTo(anchorRes.url, anchorAbs(anchorRel));
+		db.run("UPDATE book SET anchor_path = ? WHERE id = ?", [anchorRel, bookId]);
 		logger.ok("anchor ready", { elapsedMs: Date.now() - tStart });
 	} else {
 		logger.info("anchor already exists, reusing");
 	}
 
-	const anchorDataUri = await fileToDataUri(anchorPath);
+	const anchorDataUri = await fileToDataUri(anchorAbs(anchorRel));
 
 	// 3. Per-page illustrations with bounded concurrency. Idempotent: pages
 	// already 'ready' with the file on disk are skipped (resume case).
@@ -218,9 +198,12 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 		)
 		.all(bookId) as PageRow[];
 
-	const todo = pages.filter(
-		(p) => !(p.status === "ready" && p.image_path && existsSync(p.image_path)),
-	);
+	const pageAbs = (p: PageRow) => (p.image_path ? join(ASSETS_DIR, p.image_path) : null);
+	const isDone = (p: PageRow) => {
+		const abs = pageAbs(p);
+		return p.status === "ready" && abs && existsSync(abs);
+	};
+	const todo = pages.filter((p) => !isDone(p));
 	logger.info("illustrating pages", {
 		total: pages.length,
 		todo: todo.length,
@@ -231,9 +214,7 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 	let completed = 0;
 	const tPages = Date.now();
 	await mapPool(pages, PAGE_CONCURRENCY, async (page) => {
-		if (page.status === "ready" && page.image_path && existsSync(page.image_path)) {
-			return;
-		}
+		if (isDone(page)) return;
 		const tStart = Date.now();
 		const extra: Record<string, unknown> = { ...modelDef.pageParams };
 		if (modelDef.referenceParam === "image_urls") {
@@ -249,11 +230,11 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 					prompt: page.image_prompt,
 					...extra,
 				});
-				const path = join(bookDir, `page-${page.page_number}.png`);
-				await downloadTo(res.url, path);
+				const rel = join(bookId, `page-${page.page_number}.png`);
+				await downloadTo(res.url, join(ASSETS_DIR, rel));
 				db.run(
 					"UPDATE page SET image_path = ?, status = 'ready', error_message = NULL WHERE id = ?",
-					[path, page.id],
+					[rel, page.id],
 				);
 				completed++;
 				logger.ok(`page ${page.page_number} ready`, {
@@ -279,10 +260,10 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 			elapsedMs: Date.now() - tStart,
 			error: lastError ?? "unknown",
 		});
-		db.run(
-			"UPDATE page SET status = 'failed', error_message = ? WHERE id = ?",
-			[lastError, page.id],
-		);
+		db.run("UPDATE page SET status = 'failed', error_message = ? WHERE id = ?", [
+			lastError,
+			page.id,
+		]);
 	});
 
 	logger.info("page batch finished", {
@@ -296,15 +277,9 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 			failures === pages.length
 				? "all page images failed to generate"
 				: `${failures} of ${pages.length} pages failed — retry to regenerate them`;
-		db.run("UPDATE book SET status = 'failed', error_message = ? WHERE id = ?", [
-			msg,
-			bookId,
-		]);
+		db.run("UPDATE book SET status = 'failed', error_message = ? WHERE id = ?", [msg, bookId]);
 	} else {
-		db.run(
-			"UPDATE book SET status = 'ready', error_message = NULL WHERE id = ?",
-			[bookId],
-		);
+		db.run("UPDATE book SET status = 'ready', error_message = NULL WHERE id = ?", [bookId]);
 	}
 }
 
@@ -312,18 +287,17 @@ async function runInner(bookId: string, logger: ReturnType<typeof makeLogger>) {
 // must guard against the book already being in flight.
 export function resetPage(bookId: string, pageNumber: number): boolean {
 	const row = db
-		.query(
-			"SELECT id, image_path FROM page WHERE book_id = ? AND page_number = ?",
-		)
-		.get(bookId, pageNumber) as
-		| { id: string; image_path: string | null }
-		| undefined;
+		.query("SELECT id, image_path FROM page WHERE book_id = ? AND page_number = ?")
+		.get(bookId, pageNumber) as { id: string; image_path: string | null } | undefined;
 	if (!row) return false;
-	if (row.image_path && existsSync(row.image_path)) {
-		try {
-			unlinkSync(row.image_path);
-		} catch {
-			/* best effort */
+	if (row.image_path) {
+		const abs = join(ASSETS_DIR, row.image_path);
+		if (existsSync(abs)) {
+			try {
+				unlinkSync(abs);
+			} catch {
+				/* best effort */
+			}
 		}
 	}
 	db.run(
@@ -345,23 +319,4 @@ async function fileToDataUri(path: string): Promise<string> {
 	const b64 = Buffer.from(buf).toString("base64");
 	const mime = file.type || "image/png";
 	return `data:${mime};base64,${b64}`;
-}
-
-async function mapPool<T>(
-	items: T[],
-	concurrency: number,
-	fn: (item: T) => Promise<void>,
-): Promise<void> {
-	let next = 0;
-	const workers = Array.from(
-		{ length: Math.min(concurrency, items.length) },
-		async () => {
-			while (true) {
-				const i = next++;
-				if (i >= items.length) return;
-				await fn(items[i] as T);
-			}
-		},
-	);
-	await Promise.all(workers);
 }

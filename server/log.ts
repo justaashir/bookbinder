@@ -12,7 +12,7 @@ const C = {
 	gray: "\x1b[90m",
 } as const;
 
-const USE_COLOR = Bun.env.NO_COLOR ? false : process.stdout.isTTY ?? true;
+const USE_COLOR = !Bun.env.NO_COLOR && !!process.stdout.isTTY;
 const paint = (code: string, s: string) => (USE_COLOR ? `${code}${s}${C.reset}` : s);
 
 function ts(): string {
@@ -38,14 +38,14 @@ function fmt(
 		DEBUG: C.gray,
 	} as const;
 	const lvl = paint(colorMap[level] + C.bold, level.padEnd(5));
-	const tagPart = tag ? paint(C.magenta, `[${tag}]`) + " " : "";
+	const tagPart = tag ? `${paint(C.magenta, `[${tag}]`)} ` : "";
 	let extraPart = "";
 	if (extra && Object.keys(extra).length > 0) {
 		const parts = Object.entries(extra).map(
 			([k, v]) =>
 				`${paint(C.dim, k)}=${paint(C.cyan, typeof v === "string" ? v : JSON.stringify(v))}`,
 		);
-		extraPart = " " + parts.join(" ");
+		extraPart = ` ${parts.join(" ")}`;
 	}
 	return `${ts()} ${lvl} ${tagPart}${msg}${extraPart}`;
 }
@@ -56,7 +56,6 @@ export type Logger = {
 	warn: (msg: string, extra?: Record<string, unknown>) => void;
 	error: (msg: string, extra?: Record<string, unknown>) => void;
 	debug: (msg: string, extra?: Record<string, unknown>) => void;
-	scope: (tag: string) => Logger;
 };
 
 export function makeLogger(tag?: string): Logger {
@@ -68,11 +67,8 @@ export function makeLogger(tag?: string): Logger {
 		debug: (m, x) => {
 			if (Bun.env.DEBUG) console.log(fmt("DEBUG", tag, m, x));
 		},
-		scope: (t) => makeLogger(tag ? `${tag} ${t}` : t),
 	};
 }
-
-export const log = makeLogger();
 
 export function banner(title: string, lines: string[] = []): void {
 	const width = Math.max(title.length, ...lines.map((l) => l.length)) + 4;

@@ -54,9 +54,7 @@ function getClient(): OpenRouter {
 	return client;
 }
 
-export async function analyzeStory(
-	messages: ChatMessage[],
-): Promise<AnalysisResult> {
+export async function analyzeStory(messages: ChatMessage[]): Promise<AnalysisResult> {
 	const tStart = Date.now();
 	logger.info("chat completion request", {
 		model: MODEL,

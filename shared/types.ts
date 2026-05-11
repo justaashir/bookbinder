@@ -19,7 +19,6 @@ export type PageRecord = {
 	bookId: string;
 	pageNumber: number;
 	bodyText: string;
-	imagePrompt: string;
 	status: PageStatus;
 	hasImage: boolean;
 };

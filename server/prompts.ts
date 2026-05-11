@@ -1,22 +1,7 @@
 import { db } from "./db";
-import {
-	DEFAULT_PROMPTS,
-	PROMPT_KEYS,
-	type PromptKey,
-} from "./prompt-defaults";
+import { DEFAULT_PROMPTS, PROMPT_KEYS, type PromptKey } from "./prompt-defaults";
 
-db.exec(`
-	CREATE TABLE IF NOT EXISTS prompt_template (
-		key TEXT PRIMARY KEY,
-		content TEXT NOT NULL,
-		updated_at INTEGER NOT NULL
-	);
-`);
-
-const seed = db.prepare<
-	null,
-	{ $key: string; $content: string; $now: number }
->(
+const seed = db.prepare<null, { $key: string; $content: string; $now: number }>(
 	"INSERT OR IGNORE INTO prompt_template (key, content, updated_at) VALUES ($key, $content, $now)",
 );
 const now = Date.now();
@@ -30,10 +15,7 @@ const selectOne = db.prepare<{ content: string }, { $key: string }>(
 const selectAll = db.prepare<{ key: string; content: string; updated_at: number }, []>(
 	"SELECT key, content, updated_at FROM prompt_template",
 );
-const upsert = db.prepare<
-	null,
-	{ $key: string; $content: string; $now: number }
->(
+const upsert = db.prepare<null, { $key: string; $content: string; $now: number }>(
 	"INSERT INTO prompt_template (key, content, updated_at) VALUES ($key, $content, $now) ON CONFLICT(key) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at",
 );
 
@@ -76,12 +58,8 @@ export function analyzeStoryMessages(args: {
 }): ChatMessage[] {
 	const story = args.storyText.trim();
 	const hasStory = story.length > 0;
-	const systemKey: PromptKey = hasStory
-		? "analyze_system_with_story"
-		: "analyze_system_no_story";
-	const userKey: PromptKey = hasStory
-		? "analyze_user_with_story"
-		: "analyze_user_no_story";
+	const systemKey: PromptKey = hasStory ? "analyze_system_with_story" : "analyze_system_no_story";
+	const userKey: PromptKey = hasStory ? "analyze_user_with_story" : "analyze_user_no_story";
 	return [
 		{ role: "system", content: getPrompt(systemKey) },
 		{
