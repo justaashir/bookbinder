@@ -6,6 +6,10 @@ it splits pages, illustrates each one, and gives you a PDF.
 [![CI](https://github.com/justaashir/bookbinder/actions/workflows/ci.yml/badge.svg)](https://github.com/justaashir/bookbinder/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+<p align="center">
+  <img src="docs/screenshot.png" alt="Bookbinder UI — new book form and a generated 10-page picture book" width="640">
+</p>
+
 ## Run it
 
 Requires [Bun](https://bun.sh) ≥ 1.2.18.
