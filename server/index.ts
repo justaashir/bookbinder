@@ -1,12 +1,21 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import index from "../index.html";
 import { DEFAULT_IMAGE_MODEL_ID, findImageModel } from "../shared/image-models";
 import type { BookDetail, BookRecord, PageRecord } from "../shared/types";
-import { db } from "./db";
-import { runBookGeneration } from "./generate";
+import { ASSETS_DIR, db } from "./db";
+import {
+	isRunning,
+	resetPage,
+	resumeInFlight,
+	runBookGeneration,
+} from "./generate";
+import { banner, makeLogger, short } from "./log";
 import type { PromptKey } from "./prompt-defaults";
 import { PROMPT_KEYS, PROMPT_META } from "./prompt-defaults";
 import { listPrompts, resetPrompt, setPrompt } from "./prompts";
+
+const httpLog = makeLogger("http");
 
 const PORT = Number(Bun.env.PORT ?? 3001);
 
@@ -37,8 +46,35 @@ const server = Bun.serve({
 					"INSERT INTO book (id, title, story_text, page_count, image_model, status, created_at) VALUES (?, ?, ?, ?, ?, 'analyzing', ?)",
 					[id, title, body.storyText ?? "", pageCount, imageModel, Date.now()],
 				);
+				httpLog.info("book created", {
+					id: short(id),
+					title,
+					pages: pageCount,
+					model: imageModel,
+				});
 				void runBookGeneration(id);
 				return json({ id });
+			},
+		},
+
+		"/api/books/:id/delete": {
+			POST: (req) => {
+				const id = req.params.id;
+				const exists = db.query("SELECT id FROM book WHERE id = ?").get(id);
+				if (!exists) return json({ error: "not found" }, 404);
+				if (isRunning(id)) {
+					return json(
+						{ error: "book is currently generating — wait for it to finish or fail" },
+						409,
+					);
+				}
+				db.run("DELETE FROM book WHERE id = ?", [id]);
+				const dir = join(ASSETS_DIR, id);
+				if (existsSync(dir)) {
+					rmSync(dir, { recursive: true, force: true });
+				}
+				httpLog.info("book deleted", { id: short(id) });
+				return json({ ok: true });
 			},
 		},
 
@@ -51,16 +87,58 @@ const server = Bun.serve({
 		"/api/books/:id/retry": {
 			POST: (req) => {
 				const id = req.params.id;
-				const exists = db.query("SELECT id FROM book WHERE id = ?").get(id);
+				const exists = db
+					.query("SELECT id, status FROM book WHERE id = ?")
+					.get(id) as { id: string; status: string } | undefined;
 				if (!exists) return json({ error: "not found" }, 404);
+				if (isRunning(id) || exists.status === "analyzing" || exists.status === "illustrating") {
+					return json(
+						{ error: "book is already generating" },
+						409,
+					);
+				}
+				// If pages already exist, jump straight to 'illustrating' so the UI
+				// reflects what's actually happening (anchor + page retries).
+				const pageCount = db
+					.query("SELECT COUNT(*) as n FROM page WHERE book_id = ?")
+					.get(id) as { n: number };
+				const nextStatus = pageCount.n > 0 ? "illustrating" : "analyzing";
 				db.run(
-					"UPDATE book SET status = 'analyzing', error_message = NULL WHERE id = ?",
-					[id],
+					"UPDATE book SET status = ?, error_message = NULL WHERE id = ?",
+					[nextStatus, id],
 				);
 				db.run(
 					"UPDATE page SET status = 'pending', error_message = NULL WHERE book_id = ? AND status = 'failed'",
 					[id],
 				);
+				httpLog.info("book retry", { id: short(id), nextStatus });
+				void runBookGeneration(id);
+				return json({ ok: true });
+			},
+		},
+
+		"/api/books/:id/pages/:n/regenerate": {
+			POST: (req) => {
+				const id = req.params.id;
+				const n = Number(req.params.n);
+				const book = db
+					.query("SELECT id, status FROM book WHERE id = ?")
+					.get(id) as { id: string; status: string } | undefined;
+				if (!book) return json({ error: "not found" }, 404);
+				// Only block during analyzing — page rows may not exist yet.
+				if (book.status === "analyzing") {
+					return json({ error: "wait for analysis to finish first" }, 409);
+				}
+				if (!resetPage(id, n)) {
+					return json({ error: "page not found" }, 404);
+				}
+				db.run(
+					"UPDATE book SET status = 'illustrating', error_message = NULL WHERE id = ?",
+					[id],
+				);
+				httpLog.info("page regenerate", { id: short(id), page: n });
+				// runBookGeneration is safe to call repeatedly: if a run is already
+				// in flight, it sets a rerun-pending flag instead of starting another.
 				void runBookGeneration(id);
 				return json({ ok: true });
 			},
@@ -125,7 +203,13 @@ const server = Bun.serve({
 	},
 });
 
-console.log(`bookbinder listening on http://localhost:${server.port}`);
+banner("bookbinder", [
+	`listening on http://localhost:${server.port}`,
+	`mode: ${Bun.env.NODE_ENV === "production" ? "production" : "development"}`,
+	`data dir: ${ASSETS_DIR}`,
+]);
+
+resumeInFlight();
 
 // Helpers ---------------------------------------------------------------------
 

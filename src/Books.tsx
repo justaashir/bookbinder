@@ -4,7 +4,7 @@ import {
 	findImageModel,
 	IMAGE_MODELS,
 } from "../shared/image-models";
-import type { BookRecord } from "../shared/types";
+import type { BookDetail, BookRecord, PageRecord } from "../shared/types";
 
 const ACTIVE: BookRecord["status"][] = ["analyzing", "illustrating"];
 
@@ -178,7 +178,28 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 	const active = ACTIVE.includes(book.status);
 	const [downloading, setDownloading] = useState(false);
 	const [retrying, setRetrying] = useState(false);
+	const [deleting, setDeleting] = useState(false);
 	const [dlError, setDlError] = useState<string | null>(null);
+	const [expanded, setExpanded] = useState(false);
+	const [detail, setDetail] = useState<BookDetail | null>(null);
+
+	const loadDetail = useCallback(async () => {
+		const res = await fetch(`/api/books/${book.id}`);
+		if (res.ok) setDetail((await res.json()) as BookDetail);
+	}, [book.id]);
+
+	useEffect(() => {
+		if (!expanded) return;
+		loadDetail();
+	}, [expanded, loadDetail]);
+
+	// While the book is actively generating and panel is open, keep refreshing
+	// pages so users see progress on the redo they just triggered.
+	useEffect(() => {
+		if (!expanded || !active) return;
+		const id = setInterval(loadDetail, 2500);
+		return () => clearInterval(id);
+	}, [expanded, active, loadDetail]);
 
 	async function handleDownload() {
 		setDlError(null);
@@ -208,9 +229,36 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 		}
 	}
 
+	async function handleDelete() {
+		if (!confirm(`Delete "${book.title}"? This removes the book and all its images.`)) {
+			return;
+		}
+		setDeleting(true);
+		try {
+			const res = await fetch(`/api/books/${book.id}/delete`, { method: "POST" });
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string };
+				setDlError(body.error ?? `delete failed (${res.status})`);
+				return;
+			}
+			onRetry();
+		} finally {
+			setDeleting(false);
+		}
+	}
+
 	return (
 		<li>
 			<div className="book-head">
+				<button
+					type="button"
+					className="ghost"
+					onClick={() => setExpanded((v) => !v)}
+					style={{ width: 28, padding: 0 }}
+					aria-label={expanded ? "Collapse" : "Expand"}
+				>
+					{expanded ? "▾" : "▸"}
+				</button>
 				<div style={{ flex: 1, minWidth: 0 }}>
 					<p className="title">{book.title}</p>
 					<p className="meta">
@@ -218,25 +266,38 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 					</p>
 					{dlError ? <p className="meta" style={{ color: "var(--danger)" }}>{dlError}</p> : null}
 				</div>
-				{book.status === "ready" ? (
-					<button
-						className="primary"
-						type="button"
-						onClick={handleDownload}
-						disabled={downloading}
-					>
-						{downloading ? "Building PDF…" : "Download PDF"}
-					</button>
-				) : book.status === "failed" ? (
-					<button
-						className="ghost"
-						type="button"
-						onClick={handleRetry}
-						disabled={retrying}
-					>
-						{retrying ? "Retrying…" : "Retry"}
-					</button>
-				) : null}
+				<div style={{ display: "flex", gap: 8 }}>
+					{book.status === "ready" ? (
+						<button
+							className="primary"
+							type="button"
+							onClick={handleDownload}
+							disabled={downloading}
+						>
+							{downloading ? "Building PDF…" : "Download PDF"}
+						</button>
+					) : book.status === "failed" ? (
+						<button
+							className="ghost"
+							type="button"
+							onClick={handleRetry}
+							disabled={retrying}
+						>
+							{retrying ? "Retrying…" : "Retry"}
+						</button>
+					) : null}
+					{!active ? (
+						<button
+							className="ghost"
+							type="button"
+							onClick={handleDelete}
+							disabled={deleting}
+							title="Delete book"
+						>
+							{deleting ? "Deleting…" : "Delete"}
+						</button>
+					) : null}
+				</div>
 			</div>
 			{active ? (
 				<div className="bar">
@@ -251,7 +312,114 @@ function BookRow({ book, onRetry }: { book: BookRecord; onRetry: () => void }) {
 					)}
 				</div>
 			) : null}
+			{expanded ? (
+				<PageGrid
+					bookId={book.id}
+					bookStatus={book.status}
+					pages={detail?.pages ?? null}
+					onRefresh={() => {
+						loadDetail();
+						onRetry();
+					}}
+				/>
+			) : null}
 		</li>
+	);
+}
+
+function PageGrid({
+	bookId,
+	bookStatus,
+	pages,
+	onRefresh,
+}: {
+	bookId: string;
+	bookStatus: BookRecord["status"];
+	pages: PageRecord[] | null;
+	onRefresh: () => void;
+}) {
+	if (!pages) return <p className="meta">Loading pages…</p>;
+	if (pages.length === 0) return <p className="meta">No pages yet.</p>;
+	const canRedo = bookStatus !== "analyzing";
+	return (
+		<div className="page-grid">
+			{pages.map((p) => (
+				<PageThumb
+					key={p.id}
+					bookId={bookId}
+					page={p}
+					canRedo={canRedo}
+					onRefresh={onRefresh}
+				/>
+			))}
+		</div>
+	);
+}
+
+function PageThumb({
+	bookId,
+	page,
+	canRedo,
+	onRefresh,
+}: {
+	bookId: string;
+	page: PageRecord;
+	canRedo: boolean;
+	onRefresh: () => void;
+}) {
+	const [redoing, setRedoing] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	// Bump on every refresh so the <img> reloads after regeneration.
+	const [bump, setBump] = useState(0);
+
+	async function handleRedo() {
+		setError(null);
+		setRedoing(true);
+		try {
+			const res = await fetch(
+				`/api/books/${bookId}/pages/${page.pageNumber}/regenerate`,
+				{ method: "POST" },
+			);
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string };
+				setError(body.error ?? `failed (${res.status})`);
+				return;
+			}
+			setBump((n) => n + 1);
+			onRefresh();
+		} finally {
+			setRedoing(false);
+		}
+	}
+
+	return (
+		<div className="page-thumb">
+			<div className="thumb-img">
+				{page.hasImage ? (
+					<img
+						src={`/api/books/${bookId}/pages/${page.pageNumber}/image?v=${bump}`}
+						alt={`Page ${page.pageNumber}`}
+					/>
+				) : (
+					<div className="thumb-empty">
+						{page.status === "failed" ? "failed" : "pending"}
+					</div>
+				)}
+			</div>
+			<div className="thumb-meta">
+				<span className="num">#{page.pageNumber}</span>
+				<button
+					className="ghost"
+					type="button"
+					onClick={handleRedo}
+					disabled={!canRedo || redoing}
+					title="Regenerate this page"
+				>
+					{redoing ? "Redoing…" : "Redo"}
+				</button>
+			</div>
+			{error ? <p className="meta" style={{ color: "var(--danger)" }}>{error}</p> : null}
+		</div>
 	);
 }
 

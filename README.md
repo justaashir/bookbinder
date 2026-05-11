@@ -7,7 +7,7 @@ it splits pages, illustrates each one, and gives you a PDF.
 
 ```sh
 bun install
-cp .env.example .env   # then fill in OPENAI_API_KEY and FAL_KEY
+cp .env.example .env   # then fill in OPENROUTER_API_KEY and FAL_KEY
 bun dev                # opens http://localhost:5173
 ```
 
